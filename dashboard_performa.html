@@ -1,0 +1,606 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <title>Dashboard Performa - Realtime</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js"></script>
+  <style>
+    :root { --bg:#0f172a; --card:#1e293b; --accent:#0ea5e9; --green:#22c55e; --red:#ef4444; --yellow:#eab308; --purple:#a855f7; --orange:#f97316; }
+    body { background: var(--bg); color: #e2e8f0; font-family: 'Segoe UI', system-ui, sans-serif; }
+    .card { background: var(--card); border: 1px solid #334155; border-radius: 0.75rem; }
+    .kpi-card { background: linear-gradient(145deg, #1e293b, #0f172a); border: 1px solid #334155; border-radius: 0.75rem; transition: transform 0.2s; }
+    .kpi-card:hover { transform: translateY(-3px); border-color: #64748b; }
+    .kpi-label { font-size: 0.75rem; color: #94a3b8; text-transform: uppercase; letter-spacing: 0.05em; }
+    .kpi-value { font-size: 1.5rem; font-weight: 700; color: #f8fafc; }
+    .kpi-sub { font-size: 0.75rem; color: #64748b; }
+    .positive { color: #22c55e; }
+    .negative { color: #ef4444; }
+    select, input { background: #0f172a; color: #e2e8f0; border: 1px solid #334155; border-radius: 0.5rem; padding: 0.5rem 0.75rem; font-size: 0.875rem; outline: none; }
+    select:focus, input:focus { border-color: var(--accent); }
+    .chart-container { position: relative; height: 260px; }
+    .chart-container-lg { position: relative; height: 320px; }
+    .refresh-btn { background: var(--accent); color: white; border: none; border-radius: 0.5rem; padding: 0.5rem 1rem; font-weight: 600; cursor: pointer; transition: opacity 0.2s; }
+    .refresh-btn:hover { opacity: 0.9; }
+    .loading { display: flex; align-items: center; justify-content: center; gap: 0.5rem; font-size: 0.875rem; color: #94a3b8; }
+    .spinner { width: 16px; height: 16px; border: 2px solid #334155; border-top-color: var(--accent); border-radius: 50%; animation: spin 0.8s linear infinite; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    .badge { padding: 0.15rem 0.5rem; border-radius: 9999px; font-size: 0.7rem; font-weight: 600; }
+    .badge-green { background: rgba(34,197,94,0.15); color: #4ade80; }
+    .badge-red { background: rgba(239,68,68,0.15); color: #f87171; }
+    .badge-yellow { background: rgba(234,179,8,0.15); color: #facc15; }
+    .table-wrap { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.8rem; }
+    th, td { padding: 0.5rem 0.75rem; text-align: left; border-bottom: 1px solid #334155; white-space: nowrap; }
+    th { color: #94a3b8; font-weight: 600; text-transform: uppercase; font-size: 0.7rem; letter-spacing: 0.03em; background: #0f172a; position: sticky; top: 0; }
+    tr:hover td { background: rgba(255,255,255,0.03); }
+    .status-dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; margin-right: 6px; }
+    .live-dot { background: #22c55e; animation: pulse 2s infinite; }
+    @keyframes pulse { 0% { opacity: 1; } 50% { opacity: 0.5; } 100% { opacity: 1; } }
+    .toast { position: fixed; bottom: 1rem; right: 1rem; background: #1e293b; border: 1px solid #334155; padding: 0.75rem 1rem; border-radius: 0.5rem; font-size: 0.85rem; box-shadow: 0 10px 30px rgba(0,0,0,0.3); transform: translateY(120%); transition: transform 0.3s ease; z-index: 50; }
+    .toast.show { transform: translateY(0); }
+    .grid-cols-kpi { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 1rem; }
+    .grid-cols-charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 1rem; }
+    .filter-row { display: flex; flex-wrap: wrap; gap: 0.75rem; align-items: center; }
+  </style>
+</head>
+<body class="min-h-screen p-4 md:p-6">
+  <div class="max-w-7xl mx-auto space-y-5">
+    <!-- Header -->
+    <div class="flex flex-col md:flex-row md:items-center justify-between gap-4">
+      <div>
+        <h1 class="text-2xl font-bold text-white tracking-tight">📊 Dashboard Performa</h1>
+        <p class="text-sm text-slate-400 mt-1">Monitoring KPI & Kanal Digital secara Real-time</p>
+      </div>
+      <div class="flex items-center gap-3">
+        <span class="flex items-center text-xs text-slate-400 bg-slate-800/60 px-3 py-1.5 rounded-full border border-slate-700">
+          <span class="status-dot live-dot"></span> Auto-refresh setiap 30 detik
+        </span>
+        <span id="lastUpdate" class="text-xs text-slate-500">-</span>
+        <button class="refresh-btn" onclick="manualRefresh()">🔄 Refresh</button>
+      </div>
+    </div>
+
+    <!-- Filters -->
+    <div class="card p-4">
+      <div class="filter-row">
+        <div class="flex flex-col gap-1">
+          <label class="text-xs text-slate-400 font-medium">Proyek</label>
+          <select id="filterProject" onchange="applyFilters()">
+            <option value="ALL">Semua Proyek</option>
+          </select>
+        </div>
+        <div class="flex flex-col gap-1">
+          <label class="text-xs text-slate-400 font-medium">Bulan</label>
+          <select id="filterMonth" onchange="applyFilters()">
+            <option value="ALL">Semua Bulan</option>
+          </select>
+        </div>
+        <div class="flex flex-col gap-1">
+          <label class="text-xs text-slate-400 font-medium">Tanggal Mulai</label>
+          <input type="date" id="filterStartDate" onchange="applyFilters()">
+        </div>
+        <div class="flex flex-col gap-1">
+          <label class="text-xs text-slate-400 font-medium">Tanggal Akhir</label>
+          <input type="date" id="filterEndDate" onchange="applyFilters()">
+        </div>
+        <div class="flex flex-col gap-1">
+          <label class="text-xs text-slate-400 font-medium">Agregasi</label>
+          <select id="filterAgg" onchange="applyFilters()">
+            <option value="daily">Harian</option>
+            <option value="monthly">Bulanan</option>
+          </select>
+        </div>
+      </div>
+    </div>
+
+    <!-- Loading -->
+    <div id="loading" class="loading py-8">
+      <div class="spinner"></div> Memuat data dari Google Sheets...
+    </div>
+
+    <!-- KPI Cards -->
+    <div id="kpiSection" class="hidden">
+      <div class="grid-cols-kpi">
+        <div class="kpi-card p-4">
+          <div class="kpi-label">Total Inbound Call</div>
+          <div class="kpi-value" id="kpiTotalInbound">0</div>
+          <div class="kpi-sub">Call Offered (Inbound)</div>
+        </div>
+        <div class="kpi-card p-4">
+          <div class="kpi-label">Accepted Call</div>
+          <div class="kpi-value" id="kpiAccepted">0</div>
+          <div class="kpi-sub">Rata-rata <span id="kpiAvgSCR">0%</span></div>
+        </div>
+        <div class="kpi-card p-4">
+          <div class="kpi-label">Abandon Call</div>
+          <div class="kpi-value" id="kpiAbandon">0</div>
+          <div class="kpi-sub">Rate <span class="negative" id="kpiAbandonRate">0%</span></div>
+        </div>
+        <div class="kpi-card p-4">
+          <div class="kpi-label">Service Level (SL)</div>
+          <div class="kpi-value" id="kpiSL">0%</div>
+          <div class="kpi-sub">Target 95%</div>
+        </div>
+        <div class="kpi-card p-4">
+          <div class="kpi-label">Total Digital</div>
+          <div class="kpi-value" id="kpiTotalDigital">0</div>
+          <div class="kpi-sub">Semua kanal digital</div>
+        </div>
+        <div class="kpi-card p-4">
+          <div class="kpi-label">Respon Rate Digital</div>
+          <div class="kpi-value" id="kpiResponRate">0%</div>
+          <div class="kpi-sub">Rata-rata handling</div>
+        </div>
+        <div class="kpi-card p-4">
+          <div class="kpi-label">AHT Inbound</div>
+          <div class="kpi-value" id="kpiAHT">0s</div>
+          <div class="kpi-sub">Average Handle Time</div>
+        </div>
+        <div class="kpi-card p-4">
+          <div class="kpi-label">Total Call Minutes</div>
+          <div class="kpi-value" id="kpiCallMinutes">0</div>
+          <div class="kpi-sub">Menit terpakai</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Charts -->
+    <div id="chartsSection" class="hidden space-y-5">
+      <div class="grid-cols-charts">
+        <!-- Pie Chart: Digital Channels -->
+        <div class="card p-4">
+          <div class="flex items-center justify-between mb-3">
+            <h3 class="text-sm font-bold text-white">🍰 Distribusi Kanal Digital</h3>
+            <span class="badge badge-green" id="totalDigitalBadge">0</span>
+          </div>
+          <div class="chart-container"><canvas id="chartDigital"></canvas></div>
+        </div>
+        <!-- Pie Chart: Contact Category -->
+        <div class="card p-4">
+          <div class="flex items-center justify-between mb-3">
+            <h3 class="text-sm font-bold text-white">🍰 Kategori Kontak</h3>
+            <span class="badge badge-yellow" id="totalKategoriBadge">0</span>
+          </div>
+          <div class="chart-container"><canvas id="chartKategori"></canvas></div>
+        </div>
+        <!-- Pie Chart: Inbound Status -->
+        <div class="card p-4">
+          <div class="flex items-center justify-between mb-3">
+            <h3 class="text-sm font-bold text-white">🍰 Status Inbound Call</h3>
+            <span class="badge badge-green" id="totalInboundBadge">0</span>
+          </div>
+          <div class="chart-container"><canvas id="chartInbound"></canvas></div>
+        </div>
+        <!-- Pie Chart: Top Project Comparison -->
+        <div class="card p-4">
+          <div class="flex items-center justify-between mb-3">
+            <h3 class="text-sm font-bold text-white">🍰 Distribusi per Proyek</h3>
+            <span class="badge badge-purple" style="background:rgba(168,85,247,0.15);color:#c084fc;">Total</span>
+          </div>
+          <div class="chart-container"><canvas id="chartProject"></canvas></div>
+        </div>
+      </div>
+
+      <!-- Bar Chart: Monthly / Daily Trend -->
+      <div class="card p-4">
+        <div class="flex items-center justify-between mb-3">
+          <h3 class="text-sm font-bold text-white">📈 Trend Volume</h3>
+          <span class="text-xs text-slate-400">Inbound vs Digital</span>
+        </div>
+        <div class="chart-container-lg"><canvas id="chartTrend"></canvas></div>
+      </div>
+
+      <!-- Data Table -->
+      <div class="card p-4">
+        <div class="flex items-center justify-between mb-3">
+          <h3 class="text-sm font-bold text-white">📋 Detail Data Harian</h3>
+          <span class="text-xs text-slate-400" id="tableRowCount">0 baris</span>
+        </div>
+        <div class="table-wrap max-h-96 overflow-y-auto">
+          <table id="dataTable">
+            <thead>
+              <tr>
+                <th>Proyek</th><th>Tanggal</th><th>Inbound</th><th>Accepted</th><th>Abandon</th><th>SCR</th><th>SL</th><th>AHT</th><th>Digital</th><th>Respon</th><th>Handling</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast -->
+  <div id="toast" class="toast">Data diperbarui</div>
+
+  <script>
+    const SHEET_URL = 'https://docs.google.com/spreadsheets/d/e/2PACX-1vTXlLn_ZZT6CGU7AN_x1-K6YOgx24sHZ-T0tQt4k8Eu88zMylN0igFpYy3C3AXVBWhxYqeT7ITVXu3h/pub?gid=0&single=true&output=csv';
+    let rawData = [];
+    let filteredData = [];
+    let charts = {};
+
+    // Digital channel columns
+    const DIGITAL_COLS = [
+      'SMS','Email','Aplikasi','Chatbot','Facebook Comment','Facebook Message','Hangout',
+      'Instagram Comment','Instagram Direct Message','Live Chat','Video Call','Apps',
+      'Twitter Comment','Twitter Direct message','WhatsApp','Tiktok_Comment','Tiktok_DM'
+    ];
+
+    const KATEGORI_COLS = ['Informasi','Permintaan','Komplain','Non Pengaduan'];
+
+    const MONTH_ORDER = { 'JANUARY':1,'FEBRUARY':2,'MARCH':3,'APRIL':4,'MAY':5,'JUNE':6,'JULY':7,'AUGUST':8,'SEPTEMBER':9,'OCTOBER':10,'NOVEMBER':11,'DECEMBER':12 };
+
+    function parseNumber(v) {
+      if (v === undefined || v === null || v === '') return 0;
+      const s = String(v).replace(/,/g, '').replace(/%/g, '').trim();
+      if (s === '' || isNaN(s)) return 0;
+      return parseFloat(s);
+    }
+
+    function parsePercent(v) {
+      if (v === undefined || v === null || v === '') return 0;
+      const s = String(v).replace(/%/g, '').trim();
+      if (s === '' || isNaN(s)) return 0;
+      return parseFloat(s);
+    }
+
+    function parseDate(v) {
+      if (!v) return null;
+      // Format M/D/YYYY
+      const parts = String(v).split('/');
+      if (parts.length === 3) {
+        const m = parseInt(parts[0], 10);
+        const d = parseInt(parts[1], 10);
+        const y = parseInt(parts[2], 10);
+        return new Date(y, m - 1, d);
+      }
+      return null;
+    }
+
+    function formatDate(d) {
+      if (!d) return '-';
+      return d.toLocaleDateString('id-ID', { day:'2-digit', month:'short', year:'numeric' });
+    }
+
+    function showToast(msg) {
+      const t = document.getElementById('toast');
+      t.textContent = msg;
+      t.classList.add('show');
+      setTimeout(() => t.classList.remove('show'), 2500);
+    }
+
+    function fetchData() {
+      document.getElementById('loading').style.display = 'flex';
+      document.getElementById('kpiSection').classList.add('hidden');
+      document.getElementById('chartsSection').classList.add('hidden');
+
+      Papa.parse(SHEET_URL, {
+        download: true,
+        header: true,
+        complete: function(results) {
+          rawData = results.data.filter(row => row['PROJECT'] && row['PROJECT'].trim() !== '');
+          // Normalize
+          rawData.forEach(row => {
+            row._date = parseDate(row['DATE']);
+            row._month = (row['MONTH'] || '').toUpperCase().trim();
+          });
+          populateFilters();
+          applyFilters();
+          document.getElementById('loading').style.display = 'none';
+          document.getElementById('kpiSection').classList.remove('hidden');
+          document.getElementById('chartsSection').classList.remove('hidden');
+          document.getElementById('lastUpdate').textContent = 'Diperbarui: ' + new Date().toLocaleTimeString('id-ID');
+          showToast('Data berhasil dimuat');
+        },
+        error: function(err) {
+          document.getElementById('loading').innerHTML = '<span class="negative">Gagal memuat data. Cek koneksi internet atau refresh halaman.</span>';
+          console.error(err);
+        }
+      });
+    }
+
+    function populateFilters() {
+      const projects = [...new Set(rawData.map(r => r['PROJECT']).filter(Boolean))].sort();
+      const months = [...new Set(rawData.map(r => r['MONTH']).filter(Boolean))].sort((a, b) => (MONTH_ORDER[a.toUpperCase()] || 0) - (MONTH_ORDER[b.toUpperCase()] || 0));
+
+      const selProject = document.getElementById('filterProject');
+      const selMonth = document.getElementById('filterMonth');
+      const oldProject = selProject.value;
+      const oldMonth = selMonth.value;
+
+      // Keep first option, remove rest
+      while (selProject.options.length > 1) selProject.remove(1);
+      while (selMonth.options.length > 1) selMonth.remove(1);
+
+      projects.forEach(p => { const o = document.createElement('option'); o.value = p; o.textContent = p; selProject.appendChild(o); });
+      months.forEach(m => { const o = document.createElement('option'); o.value = m; o.textContent = m; selMonth.appendChild(o); });
+
+      selProject.value = oldProject;
+      selMonth.value = oldMonth;
+    }
+
+    function applyFilters() {
+      const project = document.getElementById('filterProject').value;
+      const month = document.getElementById('filterMonth').value;
+      const startDate = document.getElementById('filterStartDate').value ? new Date(document.getElementById('filterStartDate').value) : null;
+      const endDate = document.getElementById('filterEndDate').value ? new Date(document.getElementById('filterEndDate').value) : null;
+      const agg = document.getElementById('filterAgg').value;
+
+      filteredData = rawData.filter(row => {
+        if (project !== 'ALL' && row['PROJECT'] !== project) return false;
+        if (month !== 'ALL' && row['MONTH'] !== month) return false;
+        if (startDate && row._date && row._date < startDate) return false;
+        if (endDate && row._date && row._date > endDate) return false;
+        return true;
+      });
+
+      // Aggregation
+      if (agg === 'monthly') {
+        const grouped = {};
+        filteredData.forEach(row => {
+          const key = row['PROJECT'] + ' | ' + row['MONTH'];
+          if (!grouped[key]) {
+            grouped[key] = {
+              PROJECT: row['PROJECT'], MONTH: row['MONTH'], DATE: '1/' + (MONTH_ORDER[row._month] || 1) + '/2025',
+              _date: new Date(2025, (MONTH_ORDER[row._month] || 1) - 1, 1),
+              'Call Offered (Inbound)': 0, 'Accepted Call (Inbound)': 0, 'Abandon Call (Inbound)': 0,
+              'AHT (Inbound) Second': 0, 'Call Minute': 0, 'SCR': 0, 'SL': 0, 'Total Digital': 0,
+              'Respon Time Digital': 0, 'Handling TIme Digital': 0, 'Respon Rate': 0,
+              'Informasi': 0, 'Permintaan': 0, 'Komplain': 0, 'Non Pengaduan': 0,
+              _count: 0, _scrSum: 0, _slSum: 0, _responRateSum: 0, _ahtCount: 0, _digitalCount: 0
+            };
+          }
+          const g = grouped[key];
+          g['Call Offered (Inbound)'] += parseNumber(row['Call Offered (Inbound)']);
+          g['Accepted Call (Inbound)'] += parseNumber(row['Accepted Call (Inbound)']);
+          g['Abandon Call (Inbound)'] += parseNumber(row['Abandon Call (Inbound)']);
+          g['Call Minute'] += parseNumber(row['Call Minute']);
+          g['Total Digital'] += parseNumber(row['Total Digital']);
+          g['Informasi'] += parseNumber(row['Informasi']);
+          g['Permintaan'] += parseNumber(row['Permintaan']);
+          g['Komplain'] += parseNumber(row['Komplain']);
+          g['Non Pengaduan'] += parseNumber(row['Non Pengaduan']);
+          g._count++;
+          const aht = parseNumber(row['AHT (Inbound) Second']);
+          if (aht > 0) { g['AHT (Inbound) Second'] += aht; g._ahtCount++; }
+          const scr = parsePercent(row['SCR']);
+          if (scr > 0) { g._scrSum += scr; }
+          const sl = parsePercent(row['SL']);
+          if (sl > 0) { g._slSum += sl; }
+          const rr = parsePercent(row['Respon Rate']);
+          if (rr > 0) { g._responRateSum += rr; }
+          // Sum digital channels
+          DIGITAL_COLS.forEach(col => { g[col] = (g[col] || 0) + parseNumber(row[col]); });
+        });
+        filteredData = Object.values(grouped).map(g => {
+          g['SCR'] = g._scrSum > 0 ? (g._scrSum / g._count).toFixed(2) + '%' : '0%';
+          g['SL'] = g._slSum > 0 ? (g._slSum / g._count).toFixed(2) + '%' : '0%';
+          g['Respon Rate'] = g._responRateSum > 0 ? (g._responRateSum / g._count).toFixed(0) + '%' : '0%';
+          g['AHT (Inbound) Second'] = g._ahtCount > 0 ? Math.round(g['AHT (Inbound) Second'] / g._ahtCount) : 0;
+          return g;
+        });
+      }
+
+      renderKPIs();
+      renderCharts();
+      renderTable();
+    }
+
+    function renderKPIs() {
+      let totalInbound = 0, totalAccepted = 0, totalAbandon = 0, totalDigital = 0;
+      let totalCallMinutes = 0, scrSum = 0, slSum = 0, responRateSum = 0, ahtSum = 0, ahtCount = 0;
+      let scrCount = 0, slCount = 0, rrCount = 0;
+
+      filteredData.forEach(row => {
+        const inbound = parseNumber(row['Call Offered (Inbound)']);
+        const accepted = parseNumber(row['Accepted Call (Inbound)']);
+        const abandon = parseNumber(row['Abandon Call (Inbound)']);
+        const digital = parseNumber(row['Total Digital']);
+        const cm = parseNumber(row['Call Minute']);
+        const scr = parsePercent(row['SCR']);
+        const sl = parsePercent(row['SL']);
+        const rr = parsePercent(row['Respon Rate']);
+        const aht = parseNumber(row['AHT (Inbound) Second']);
+
+        totalInbound += inbound;
+        totalAccepted += accepted;
+        totalAbandon += abandon;
+        totalDigital += digital;
+        totalCallMinutes += cm;
+        if (scr > 0) { scrSum += scr; scrCount++; }
+        if (sl > 0) { slSum += sl; slCount++; }
+        if (rr > 0) { responRateSum += rr; rrCount++; }
+        if (aht > 0) { ahtSum += aht; ahtCount++; }
+      });
+
+      const avgSCR = scrCount > 0 ? (scrSum / scrCount).toFixed(2) : '0.00';
+      const avgSL = slCount > 0 ? (slSum / slCount).toFixed(2) : '0.00';
+      const avgRR = rrCount > 0 ? (responRateSum / rrCount).toFixed(0) : '0';
+      const avgAHT = ahtCount > 0 ? Math.round(ahtSum / ahtCount) : 0;
+      const abandonRate = totalInbound > 0 ? ((totalAbandon / totalInbound) * 100).toFixed(2) : '0.00';
+
+      document.getElementById('kpiTotalInbound').textContent = totalInbound.toLocaleString('id-ID');
+      document.getElementById('kpiAccepted').textContent = totalAccepted.toLocaleString('id-ID');
+      document.getElementById('kpiAvgSCR').textContent = avgSCR + '%';
+      document.getElementById('kpiAbandon').textContent = totalAbandon.toLocaleString('id-ID');
+      document.getElementById('kpiAbandonRate').textContent = abandonRate + '%';
+      document.getElementById('kpiSL').textContent = avgSL + '%';
+      document.getElementById('kpiSL').className = 'kpi-value ' + (parseFloat(avgSL) >= 95 ? 'positive' : (parseFloat(avgSL) >= 90 ? '' : 'negative'));
+      document.getElementById('kpiTotalDigital').textContent = totalDigital.toLocaleString('id-ID');
+      document.getElementById('kpiResponRate').textContent = avgRR + '%';
+      document.getElementById('kpiAHT').textContent = avgAHT + 's';
+      document.getElementById('kpiCallMinutes').textContent = totalCallMinutes.toLocaleString('id-ID');
+    }
+
+    function renderCharts() {
+      // Destroy old charts
+      Object.values(charts).forEach(c => c && c.destroy());
+
+      const chartColors = [
+        '#0ea5e9','#22c55e','#ef4444','#eab308','#a855f7','#f97316','#ec4899','#06b6d4','#84cc16','#f43f5e','#6366f1','#14b8a6','#f59e0b','#8b5cf6','#10b981','#3b82f6','#ef4444'
+      ];
+      const chartColors2 = ['#22c55e','#eab308','#ef4444','#a855f7'];
+      const chartColors3 = ['#22c55e','#ef4444','#eab308'];
+      const chartColors4 = ['#0ea5e9','#22c55e','#eab308','#f97316','#a855f7','#ef4444'];
+
+      // 1. Digital Channels Pie
+      const digitalSums = DIGITAL_COLS.map(col => {
+        return filteredData.reduce((sum, row) => sum + parseNumber(row[col]), 0);
+      });
+      const digitalLabels = DIGITAL_COLS.map(c => c.replace('Facebook ', 'FB ').replace('Instagram ', 'IG ').replace('Twitter ', 'Tw ').replace('Tiktok_', 'TT '));
+      const totalDigital = digitalSums.reduce((a,b)=>a+b,0);
+      document.getElementById('totalDigitalBadge').textContent = totalDigital.toLocaleString('id-ID') + ' interaksi';
+
+      // Filter out zero values
+      let digLabels = [], digData = [], digColors = [];
+      digitalSums.forEach((v, i) => { if (v > 0) { digLabels.push(digitalLabels[i]); digData.push(v); digColors.push(chartColors[i % chartColors.length]); } });
+
+      const ctxDigital = document.getElementById('chartDigital').getContext('2d');
+      charts.digital = new Chart(ctxDigital, {
+        type: 'pie',
+        data: { labels: digLabels, datasets: [{ data: digData, backgroundColor: digColors, borderWidth: 1, borderColor: '#1e293b' }] },
+        options: {
+          responsive: true, maintainAspectRatio: false,
+          plugins: { legend: { position: 'right', labels: { color: '#cbd5e1', font: { size: 10 }, boxWidth: 10 } }, tooltip: { callbacks: { label: function(ctx) { const val = ctx.raw; const pct = totalDigital ? ((val/totalDigital)*100).toFixed(1) : 0; return ' ' + ctx.label + ': ' + val.toLocaleString('id-ID') + ' (' + pct + '%)'; } } } }
+        }
+      });
+
+      // 2. Kategori Pie
+      const kategoriSums = KATEGORI_COLS.map(col => filteredData.reduce((sum, row) => sum + parseNumber(row[col]), 0));
+      const totalKategori = kategoriSums.reduce((a,b)=>a+b,0);
+      document.getElementById('totalKategoriBadge').textContent = totalKategori.toLocaleString('id-ID') + ' kasus';
+
+      const ctxKategori = document.getElementById('chartKategori').getContext('2d');
+      charts.kategori = new Chart(ctxKategori, {
+        type: 'pie',
+        data: { labels: KATEGORI_COLS, datasets: [{ data: kategoriSums, backgroundColor: chartColors2, borderWidth: 1, borderColor: '#1e293b' }] },
+        options: {
+          responsive: true, maintainAspectRatio: false,
+          plugins: { legend: { position: 'right', labels: { color: '#cbd5e1', font: { size: 10 }, boxWidth: 10 } }, tooltip: { callbacks: { label: function(ctx) { const val = ctx.raw; const pct = totalKategori ? ((val/totalKategori)*100).toFixed(1) : 0; return ' ' + ctx.label + ': ' + val.toLocaleString('id-ID') + ' (' + pct + '%)'; } } } }
+        }
+      });
+
+      // 3. Inbound Status Pie
+      let totalAcc = 0, totalAbn = 0, totalAcd = 0;
+      filteredData.forEach(row => {
+        totalAcc += parseNumber(row['Accepted Call (Inbound)']);
+        totalAbn += parseNumber(row['Abandon Call (Inbound)']);
+        totalAcd += parseNumber(row['ACD Call (Inbound)']);
+      });
+      const totalIn = totalAcc + totalAbn;
+      document.getElementById('totalInboundBadge').textContent = totalIn.toLocaleString('id-ID') + ' call';
+      const inbLabels = ['Accepted', 'Abandoned'];
+      const inbData = [totalAcc, totalAbn];
+      const ctxInbound = document.getElementById('chartInbound').getContext('2d');
+      charts.inbound = new Chart(ctxInbound, {
+        type: 'pie',
+        data: { labels: inbLabels, datasets: [{ data: inbData, backgroundColor: ['#22c55e','#ef4444'], borderWidth: 1, borderColor: '#1e293b' }] },
+        options: {
+          responsive: true, maintainAspectRatio: false,
+          plugins: { legend: { position: 'right', labels: { color: '#cbd5e1', font: { size: 10 }, boxWidth: 10 } }, tooltip: { callbacks: { label: function(ctx) { const val = ctx.raw; const pct = totalIn ? ((val/totalIn)*100).toFixed(1) : 0; return ' ' + ctx.label + ': ' + val.toLocaleString('id-ID') + ' (' + pct + '%)'; } } } }
+        }
+      });
+
+      // 4. Project Distribution Pie
+      const projMap = {};
+      filteredData.forEach(row => {
+        const p = row['PROJECT'] || 'Unknown';
+        projMap[p] = (projMap[p] || 0) + parseNumber(row['Total Digital']) + parseNumber(row['Call Offered (Inbound)']);
+      });
+      const projLabels = Object.keys(projMap);
+      const projData = Object.values(projMap);
+      const ctxProject = document.getElementById('chartProject').getContext('2d');
+      charts.project = new Chart(ctxProject, {
+        type: 'pie',
+        data: { labels: projLabels, datasets: [{ data: projData, backgroundColor: chartColors4, borderWidth: 1, borderColor: '#1e293b' }] },
+        options: {
+          responsive: true, maintainAspectRatio: false,
+          plugins: { legend: { position: 'right', labels: { color: '#cbd5e1', font: { size: 10 }, boxWidth: 10 } }, tooltip: { callbacks: { label: function(ctx) { const total = projData.reduce((a,b)=>a+b,0); const val = ctx.raw; const pct = total ? ((val/total)*100).toFixed(1) : 0; return ' ' + ctx.label + ': ' + val.toLocaleString('id-ID') + ' (' + pct + '%)'; } } } }
+        }
+      });
+
+      // 5. Trend Bar Chart (Inbound vs Digital over time)
+      const aggMap = {};
+      filteredData.forEach(row => {
+        const key = row._date ? formatDate(row._date) : (row['MONTH'] || '-');
+        if (!aggMap[key]) aggMap[key] = { inbound: 0, digital: 0 };
+        aggMap[key].inbound += parseNumber(row['Call Offered (Inbound)']);
+        aggMap[key].digital += parseNumber(row['Total Digital']);
+      });
+      const trendKeys = Object.keys(aggMap).sort((a,b) => {
+        // Try to parse as dates
+        const da = new Date(a.split(' ').reverse().join(' '));
+        const db = new Date(b.split(' ').reverse().join(' '));
+        return isNaN(da) || isNaN(db) ? a.localeCompare(b) : da - db;
+      });
+      const trendInbound = trendKeys.map(k => aggMap[k].inbound);
+      const trendDigital = trendKeys.map(k => aggMap[k].digital);
+
+      const ctxTrend = document.getElementById('chartTrend').getContext('2d');
+      charts.trend = new Chart(ctxTrend, {
+        type: 'bar',
+        data: {
+          labels: trendKeys,
+          datasets: [
+            { label: 'Inbound Call', data: trendInbound, backgroundColor: '#0ea5e9', borderRadius: 4 },
+            { label: 'Digital', data: trendDigital, backgroundColor: '#22c55e', borderRadius: 4 }
+          ]
+        },
+        options: {
+          responsive: true, maintainAspectRatio: false,
+          scales: {
+            x: { ticks: { color: '#94a3b8', font: { size: 10 } }, grid: { color: '#334155' } },
+            y: { ticks: { color: '#94a3b8', font: { size: 10 } }, grid: { color: '#334155' } }
+          },
+          plugins: { legend: { labels: { color: '#cbd5e1', font: { size: 11 } } } }
+        }
+      });
+    }
+
+    function renderTable() {
+      const tbody = document.querySelector('#dataTable tbody');
+      tbody.innerHTML = '';
+      const rows = filteredData.slice(0, 100); // limit for performance
+      rows.forEach(row => {
+        const tr = document.createElement('tr');
+        const inbound = parseNumber(row['Call Offered (Inbound)']);
+        const accepted = parseNumber(row['Accepted Call (Inbound)']);
+        const abandon = parseNumber(row['Abandon Call (Inbound)']);
+        const scr = parsePercent(row['SCR']);
+        const sl = parsePercent(row['SL']);
+        const aht = parseNumber(row['AHT (Inbound) Second']);
+        const digital = parseNumber(row['Total Digital']);
+        const respon = parseNumber(row['Respon Time Digital']);
+        const handling = parseNumber(row['Handling TIme Digital']);
+
+        tr.innerHTML = `
+          <td class="font-medium text-white">${row['PROJECT'] || '-'}</td>
+          <td>${row._date ? formatDate(row._date) : (row['DATE'] || '-')}</td>
+          <td>${inbound.toLocaleString('id-ID')}</td>
+          <td class="positive">${accepted.toLocaleString('id-ID')}</td>
+          <td class="negative">${abandon.toLocaleString('id-ID')}</td>
+          <td>${scr.toFixed(2)}%</td>
+          <td>${sl.toFixed(2)}%</td>
+          <td>${aht}s</td>
+          <td>${digital.toLocaleString('id-ID')}</td>
+          <td>${respon}s</td>
+          <td>${handling}s</td>
+        `;
+        tbody.appendChild(tr);
+      });
+      document.getElementById('tableRowCount').textContent = filteredData.length + ' baris';
+    }
+
+    function manualRefresh() {
+      fetchData();
+    }
+
+    // Init
+    fetchData();
+    setInterval(fetchData, 30000); // auto refresh every 30 seconds
+  </script>
+</body>
+</html>
